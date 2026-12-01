@@ -1,0 +1,38 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ff7-notes",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-03-10",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/ws", "/maps/*"]
+  },
+  "r2_buckets": [
+    {
+      "binding": "MAPS_BUCKET",
+      "bucket_name": "ff7-notes-maps"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "LIVE_ROOMS",
+        "class_name": "LiveMapRoomDurableObject"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["LiveMapRoomDurableObject"]
+    }
+  ],
+  "workers_dev": true,
+  "routes": [
+    { "pattern": "ff7-notes.dunhas.com", "custom_domain": true }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}
