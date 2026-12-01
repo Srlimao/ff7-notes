@@ -25,6 +25,9 @@ export class AreaLayerControls {
     this.qrModalEl = document.getElementById('qr-modal');
     this.qrWrapEl = document.getElementById('qr-wrap');
     this.qrUrlEl = document.getElementById('qr-url');
+    this.roomBadgeEl = document.getElementById('room-badge');
+    this.roomInputEl = document.getElementById('room-input');
+    this.roomFormEl = document.getElementById('room-switch-form');
 
     this.bindEvents();
   }
@@ -44,6 +47,12 @@ export class AreaLayerControls {
     });
     this.qrModalEl.addEventListener('click', (e) => {
       if (e.target === this.qrModalEl) this.qrModalEl.classList.add('hidden');
+    });
+    this.roomFormEl?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const raw = (this.roomInputEl.value || 'MAIN').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      const target = raw && raw !== 'MAIN' ? `/?room=${encodeURIComponent(raw)}` : '/';
+      window.location.assign(target);
     });
   }
 
@@ -130,7 +139,16 @@ export class AreaLayerControls {
     this.pinFloorEl.textContent = `Floor ${item.layer}`;
   }
 
-  setQrData(qr) {
+  setQrData(qr, room = 'MAIN') {
+    if (this.roomInputEl) this.roomInputEl.value = room;
+    if (this.roomBadgeEl) {
+      if (room && room !== 'MAIN') {
+        this.roomBadgeEl.textContent = `Room: ${room}`;
+        this.roomBadgeEl.classList.remove('hidden');
+      } else {
+        this.roomBadgeEl.classList.add('hidden');
+      }
+    }
     if (!qr) return;
     const url = qr.targetUrl || qr.primaryLanUrl || qr.localUrl;
     if (url) this.qrUrlEl.textContent = url;

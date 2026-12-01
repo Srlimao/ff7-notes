@@ -1,0 +1,5 @@
+[LiveMapRelay]
+CloudHost=ff7-notes.dunhas.com
+CloudPath=/ws?role=host
+HostSecret=replace-with-your-secret
+Room=MAIN

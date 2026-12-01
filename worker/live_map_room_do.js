@@ -1,10 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
+import { computeCollectedIds, hexToBytes } from "./collectible_matcher.js";
 
-const ROOM_KEY = "MAIN";
 const PERSIST_INTERVAL_MS = 5000;
+const HOST_STALE_MS = 30000;
 
-function defaultState() {
+function defaultState(room = "MAIN") {
   return {
+    room,
     connected: false,
     source: "cloud",
     area: "010-MAKO1",
@@ -21,7 +23,7 @@ function defaultState() {
   };
 }
 
-/** Hibernating WebSocket + SQLite Durable Object for the FF7R Live Map MAIN room. */
+/** Hibernating WebSocket + SQLite Durable Object managing one FF7R Live Map room. */
 export class LiveMapRoomDurableObject extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -32,20 +34,24 @@ export class LiveMapRoomDurableObject extends DurableObject {
     this.state = null;
     this.lastPersistAt = 0;
     this.lastPersistSig = "";
+    this.openedUidsByArea = new Map();
+    this.resFlagBytes = null;
+    this.locFlagBytes = null;
+    this.staticCatalogPromise = null;
   }
 
-  getState() {
+  getState(room = "MAIN") {
     if (this.state) return this.state;
-    const rows = this.sql.exec("SELECT state_json FROM room_state WHERE id = ?", ROOM_KEY).toArray();
+    const rows = this.sql.exec("SELECT state_json FROM room_state WHERE id = ?", "STATE").toArray();
     if (rows.length > 0) {
       try {
-        this.state = { ...defaultState(), ...JSON.parse(rows[0].state_json), connected: false };
+        this.state = { ...defaultState(room), ...JSON.parse(rows[0].state_json), connected: false };
         return this.state;
       } catch {
-        // Fall through to default state on corrupt JSON
+        // Fall through on malformed SQLite payload
       }
     }
-    this.state = defaultState();
+    this.state = defaultState(room);
     return this.state;
   }
 
@@ -53,7 +59,7 @@ export class LiveMapRoomDurableObject extends DurableObject {
     const now = Date.now();
     this.sql.exec(
       "INSERT OR REPLACE INTO room_state (id, state_json, updated_at) VALUES (?, ?, ?)",
-      ROOM_KEY,
+      "STATE",
       JSON.stringify(state),
       now,
     );
@@ -72,9 +78,24 @@ export class LiveMapRoomDurableObject extends DurableObject {
       try {
         ws.send(raw);
       } catch {
-        // Ignore broken viewer sockets
+        // Ignore closed viewer sockets
       }
     }
+  }
+
+  async ensureCatalogLoaded() {
+    if (this.staticCatalogPromise) return this.staticCatalogPromise;
+    this.staticCatalogPromise = (async () => {
+      if (!this.env?.ASSETS) return { collectibles: {}, storyFlags: {} };
+      const [cRes, sRes] = await Promise.all([
+        this.env.ASSETS.fetch(new Request("https://assets.local/data/collectibles.json")),
+        this.env.ASSETS.fetch(new Request("https://assets.local/data/storyflags.json")),
+      ]);
+      const collectibles = cRes.ok ? await cRes.json() : {};
+      const storyFlags = sRes.ok ? await sRes.json() : {};
+      return { collectibles, storyFlags };
+    })();
+    return this.staticCatalogPromise;
   }
 
   async fetch(request) {
@@ -83,8 +104,9 @@ export class LiveMapRoomDurableObject extends DurableObject {
       return Response.json({ error: "Auth secrets are forbidden in URL query strings." }, { status: 400 });
     }
 
+    const room = url.searchParams.get("room") || "MAIN";
     if (url.pathname === "/status" && request.method === "GET") {
-      return Response.json(this.getState());
+      return Response.json(this.getState(room));
     }
 
     if (url.pathname === "/ws" && request.method === "GET") {
@@ -93,32 +115,45 @@ export class LiveMapRoomDurableObject extends DurableObject {
       }
 
       const role = url.searchParams.get("role") === "host" ? "host" : "viewer";
-      const pair = new WebSocketPair();
-      const client = pair[0];
-      const server = pair[1];
-
       if (role === "host") {
         const expected = this.env?.HOST_PUSH_SECRET || "";
         const auth = request.headers.get("Authorization") || "";
         const provided = auth.startsWith("Bearer ") ? auth.slice(7) : "";
         if (!expected || provided !== expected) {
-          server.accept();
-          server.close(4003, "Invalid host secret");
-          return new Response(null, { status: 101, webSocket: client });
+          return Response.json({ error: "Invalid host secret." }, { status: 403 });
         }
-        this.ctx.acceptWebSocket(server, ["role:host"]);
-        server.serializeAttachment({ role: "host", connectedAt: Date.now() });
-        return new Response(null, { status: 101, webSocket: client });
+
+        const hostId = (request.headers.get("X-Host-Id") || "").slice(0, 48);
+        const now = Date.now();
+        for (const existing of this.ctx.getWebSockets("role:host")) {
+          const att = existing.deserializeAttachment() || {};
+          const lastSeen = att.lastSeenAt || att.connectedAt || 0;
+          const isActiveOther = att.hostId !== hostId && now - lastSeen < HOST_STALE_MS;
+          if (isActiveOther) {
+            return Response.json({ error: "Room is already occupied by another live host." }, { status: 409 });
+          }
+          try {
+            existing.close(4000, "Replaced by host reconnect");
+          } catch {
+            // Ignore close failures on stale host sockets
+          }
+        }
+
+        const pair = new WebSocketPair();
+        this.ctx.acceptWebSocket(pair[1], ["role:host"]);
+        pair[1].serializeAttachment({ role: "host", hostId, connectedAt: now, lastSeenAt: now });
+        return new Response(null, { status: 101, webSocket: pair[0] });
       }
 
-      this.ctx.acceptWebSocket(server, ["role:viewer"]);
-      server.serializeAttachment({ role: "viewer", connectedAt: Date.now() });
+      const pair = new WebSocketPair();
+      this.ctx.acceptWebSocket(pair[1], ["role:viewer"]);
+      pair[1].serializeAttachment({ role: "viewer", connectedAt: Date.now() });
       try {
-        server.send(JSON.stringify({ type: "state", state: this.getState() }));
+        pair[1].send(JSON.stringify({ type: "state", state: this.getState(room) }));
       } catch {
         // Ignore initial send error
       }
-      return new Response(null, { status: 101, webSocket: client });
+      return new Response(null, { status: 101, webSocket: pair[0] });
     }
 
     return Response.json({ error: "Not found" }, { status: 404 });
@@ -127,6 +162,11 @@ export class LiveMapRoomDurableObject extends DurableObject {
   async webSocketMessage(ws, message) {
     const attachment = ws.deserializeAttachment();
     if (!attachment || attachment.role !== "host") return;
+
+    const now = Date.now();
+    if (now - (attachment.lastSeenAt || 0) >= 5000) {
+      ws.serializeAttachment({ ...attachment, lastSeenAt: now });
+    }
 
     const text = typeof message === "string" ? message : new TextDecoder().decode(message);
     let msg;
@@ -140,25 +180,65 @@ export class LiveMapRoomDurableObject extends DurableObject {
       try {
         ws.send(JSON.stringify({ type: "pong" }));
       } catch {
-        // Ignore ping reply failure
+        // Ignore ping failure
       }
       return;
     }
 
-    if (msg.type === "state" && msg.state && typeof msg.state === "object") {
-      const next = {
-        ...defaultState(),
-        ...msg.state,
-        updatedAt: Date.now(),
-      };
-      this.state = next;
-      this.broadcastViewers({ type: "state", state: next });
+    const cur = this.getState();
+    let next = null;
 
-      const sig = this.computePersistSig(next);
-      const now = Date.now();
-      if (sig !== this.lastPersistSig || now - this.lastPersistAt >= PERSIST_INTERVAL_MS) {
-        this.saveState(next);
+    if (msg.type === "state" && msg.state && typeof msg.state === "object") {
+      next = { ...cur, ...msg.state, room: cur.room, updatedAt: now };
+    } else if (msg.type === "pos") {
+      next = {
+        ...cur,
+        connected: true,
+        source: "live",
+        area: typeof msg.area === "string" && msg.area ? msg.area : cur.area,
+        chapter: typeof msg.chapter === "number" ? msg.chapter : cur.chapter,
+        char: typeof msg.char === "number" ? msg.char : cur.char,
+        hard: typeof msg.hard === "number" ? msg.hard : cur.hard,
+        hasPos: Boolean(msg.ok),
+        x: msg.ok && typeof msg.x === "number" ? msg.x : cur.x,
+        y: msg.ok && typeof msg.y === "number" ? msg.y : cur.y,
+        z: msg.ok && typeof msg.z === "number" ? msg.z : cur.z,
+        yaw: msg.ok && typeof msg.yaw === "number" ? msg.yaw : cur.yaw,
+        updatedAt: now,
+      };
+    } else if (msg.type === "flags") {
+      const area = typeof msg.area === "string" && msg.area ? msg.area : cur.area;
+      if (Array.isArray(msg.openedUids) && area) {
+        this.openedUidsByArea.set(area, new Set(msg.openedUids.map(Number)));
       }
+      if (typeof msg.rsf === "string") this.resFlagBytes = hexToBytes(msg.rsf);
+      if (typeof msg.lsf === "string") this.locFlagBytes = hexToBytes(msg.lsf);
+
+      const { collectibles, storyFlags } = await this.ensureCatalogLoaded();
+      const collectedIds = computeCollectedIds(
+        collectibles,
+        storyFlags,
+        this.openedUidsByArea,
+        this.resFlagBytes,
+        this.locFlagBytes,
+      );
+      next = {
+        ...cur,
+        connected: true,
+        source: "live",
+        area,
+        collectedIds,
+        updatedAt: now,
+      };
+    }
+
+    if (!next) return;
+    this.state = next;
+    this.broadcastViewers({ type: "state", state: next });
+
+    const sig = this.computePersistSig(next);
+    if (sig !== this.lastPersistSig || now - this.lastPersistAt >= PERSIST_INTERVAL_MS) {
+      this.saveState(next);
     }
   }
 

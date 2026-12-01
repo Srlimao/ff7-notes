@@ -221,6 +221,7 @@ def main():
     json.dump(storyflags, open(os.path.join(DATA_DIR, "storyflags.json"), "w", encoding="utf-8"), indent=2)
     json.dump(areas, open(os.path.join(PUBLIC_DATA_DIR, "areas.json"), "w", encoding="utf-8"))
     json.dump(collectibles, open(os.path.join(PUBLIC_DATA_DIR, "collectibles.json"), "w", encoding="utf-8"))
+    json.dump(storyflags, open(os.path.join(PUBLIC_DATA_DIR, "storyflags.json"), "w", encoding="utf-8"))
 
     print(f"[BuildData] Wrote {len(areas)} areas, {sum(len(v) for v in collectibles.values())} pins: {counts}")
     verify_save_preview(collectibles)

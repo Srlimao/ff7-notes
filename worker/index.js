@@ -3,7 +3,12 @@ import { LiveMapRoomDurableObject } from "./live_map_room_do.js";
 
 export { LiveMapRoomDurableObject };
 
-const ROOM_NAME = "MAIN";
+const ROOM_REGEX = /^[A-Z0-9_-]{2,24}$/;
+
+function parseRoomId(url) {
+  const raw = (url.searchParams.get("room") || "MAIN").trim().toUpperCase();
+  return ROOM_REGEX.test(raw) ? raw : "MAIN";
+}
 
 function renderQrSvg(url) {
   const qr = QRCode.create(url, { errorCorrectionLevel: "M" });
@@ -85,8 +90,10 @@ export default {
     }
 
     if (url.pathname === "/api/qr") {
-      const targetUrl = url.origin;
+      const room = parseRoomId(url);
+      const targetUrl = room === "MAIN" ? url.origin : `${url.origin}/?room=${room}`;
       return Response.json({
+        room,
         localUrl: targetUrl,
         primaryLanUrl: targetUrl,
         lanUrls: [],
@@ -96,14 +103,17 @@ export default {
     }
 
     if (url.pathname === "/api/status") {
-      const stub = env.LIVE_ROOMS.get(env.LIVE_ROOMS.idFromName(ROOM_NAME));
-      return stub.fetch(new Request("https://room/status", { method: "GET" }));
+      const room = parseRoomId(url);
+      const stub = env.LIVE_ROOMS.get(env.LIVE_ROOMS.idFromName(room));
+      return stub.fetch(new Request(`https://room/status?room=${room}`, { method: "GET" }));
     }
 
     if (url.pathname === "/ws") {
-      const stub = env.LIVE_ROOMS.get(env.LIVE_ROOMS.idFromName(ROOM_NAME));
-      const doUrl = new URL(`https://room/ws${url.search}`);
-      return stub.fetch(new Request(doUrl.toString(), request));
+      const room = parseRoomId(url);
+      const stub = env.LIVE_ROOMS.get(env.LIVE_ROOMS.idFromName(room));
+      const params = new URLSearchParams(url.search);
+      params.set("room", room);
+      return stub.fetch(new Request(`https://room/ws?${params.toString()}`, request));
     }
 
     if (url.pathname.startsWith("/maps/")) {

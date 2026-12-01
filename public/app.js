@@ -241,10 +241,10 @@ async function init() {
     },
   });
 
-  const { areas, collectibles, status, qr } = await client.fetchBootstrap();
+  const { areas, collectibles, status, qr, room } = await client.fetchBootstrap();
   state.areas = areas;
   state.collectibles = collectibles;
-  controls.setQrData(qr);
+  controls.setQrData(qr, room);
 
   const initialArea = (status?.area && areas[status.area]) ? status.area : Object.keys(areas)[0];
   setViewArea(initialArea, true);

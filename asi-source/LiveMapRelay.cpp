@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstring>
 #include "memory_scanner.h"
+#include "cloud_ws_client.h"
+#include "menu_overlay.h"
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -137,7 +139,7 @@ void AppendHex(char* dst, size_t dstCap, size_t* pos, const uint8_t* src, size_t
     }
 }
 
-void SendFlagsPacket(SOCKET sock, const sockaddr_in& addr, const LiveSample& s, char* buf, size_t cap) {
+size_t FormatFlagsPacket(const LiveSample& s, char* buf, size_t cap) {
     size_t p = static_cast<size_t>(std::snprintf(buf, cap, "{\"type\":\"flags\",\"area\":\"%s\",\"openedUids\":[", s.area));
     for (int i = 0; i < s.openedUidCount && (p + 16) < cap; ++i) {
         p += static_cast<size_t>(std::snprintf(buf + p, cap - p, "%s%u", i ? "," : "", s.openedUids[i]));
@@ -147,7 +149,7 @@ void SendFlagsPacket(SOCKET sock, const sockaddr_in& addr, const LiveSample& s, 
     p += static_cast<size_t>(std::snprintf(buf + p, cap - p, "\",\"lsf\":\""));
     AppendHex(buf, cap, &p, s.locFlags, sizeof(s.locFlags));
     p += static_cast<size_t>(std::snprintf(buf + p, cap - p, "\"}"));
-    sendto(sock, buf, static_cast<int>(p), 0, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
+    return p;
 }
 
 DWORD WINAPI WorkerThread(LPVOID lpParam) {
@@ -178,34 +180,56 @@ DWORD WINAPI WorkerThread(LPVOID lpParam) {
     livemap::ResolvePointers(base, textStart, textSize, hLog, &ptrs);
     if (hLog != INVALID_HANDLE_VALUE) CloseHandle(hLog);
 
-    WSADATA wsa{};
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 0;
-    SOCKET sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (sock == INVALID_SOCKET) { WSACleanup(); return 0; }
-    u_long nonBlocking = 1;
-    ioctlsocket(sock, FIONBIO, &nonBlocking);
+    livemap::RelayConfig cfg{};
+    livemap::LoadRelayConfig(hModule, &cfg);
+    livemap::CloudWsClient cloudClient;
+    cloudClient.Start(cfg);
+    livemap::MenuOverlay menuOverlay;
+    menuOverlay.Start(&cloudClient);
 
+    WSADATA wsa{};
+    SOCKET sock = INVALID_SOCKET;
     sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(kUdpPort);
-    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) {
+        sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (sock != INVALID_SOCKET) {
+            u_long nonBlocking = 1;
+            ioctlsocket(sock, FIONBIO, &nonBlocking);
+            addr.sin_family = AF_INET;
+            addr.sin_port = htons(kUdpPort);
+            inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+        }
+    }
 
     LiveSample sample{}, prevFlags{};
     bool sentFlagsOnce = false;
-    DWORD lastFlagsTick = 0;
+    ULONGLONG lastFlagsTick = 0;
+    ULONGLONG lastCloudPosTick = 0;
     static char posBuf[512];
     static char flagsBuf[12288];
 
     for (;;) {
         if (SampleGameState(&ptrs, &sample)) {
+            bool inMenu = (sample.area[0] == '\0') || (_stricmp(sample.area, "005-TITLB") == 0) || !sample.hasPos;
+            menuOverlay.SetInMainMenu(inMenu);
+
             int n = std::snprintf(posBuf, sizeof(posBuf),
                 "{\"type\":\"pos\",\"ok\":%s,\"area\":\"%s\",\"chapter\":%u,\"char\":%u,\"hard\":%u,\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"yaw\":%.2f}",
                 sample.hasPos ? "true" : "false", sample.area,
                 sample.chapter, sample.playableChar, sample.isHard,
                 sample.x, sample.y, sample.z, sample.yaw);
-            if (n > 0) sendto(sock, posBuf, n, 0, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
+            if (n > 0) {
+                if (sock != INVALID_SOCKET) {
+                    sendto(sock, posBuf, n, 0, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
+                }
+                ULONGLONG now = GetTickCount64();
+                if (now - lastCloudPosTick >= 100) {
+                    cloudClient.EnqueuePos(posBuf, static_cast<size_t>(n));
+                    lastCloudPosTick = now;
+                }
+            }
 
-            DWORD now = GetTickCount();
+            ULONGLONG now = GetTickCount64();
             bool changed = !sentFlagsOnce ||
                 std::strcmp(sample.area, prevFlags.area) != 0 ||
                 sample.openedUidCount != prevFlags.openedUidCount ||
@@ -214,7 +238,11 @@ DWORD WINAPI WorkerThread(LPVOID lpParam) {
                 std::memcmp(sample.locFlags, prevFlags.locFlags, sizeof(sample.locFlags)) != 0;
 
             if (sample.hasFlags && (changed || (now - lastFlagsTick) >= kFlagsHeartbeatMs)) {
-                SendFlagsPacket(sock, addr, sample, flagsBuf, sizeof(flagsBuf));
+                size_t fl = FormatFlagsPacket(sample, flagsBuf, sizeof(flagsBuf));
+                if (sock != INVALID_SOCKET) {
+                    sendto(sock, flagsBuf, static_cast<int>(fl), 0, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
+                }
+                cloudClient.EnqueueFlags(flagsBuf, fl);
                 std::memcpy(&prevFlags, &sample, sizeof(prevFlags));
                 sentFlagsOnce = true;
                 lastFlagsTick = now;
