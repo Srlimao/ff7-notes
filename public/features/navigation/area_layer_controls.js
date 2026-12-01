@@ -11,6 +11,7 @@ export class AreaLayerControls {
     this.areaSelectEl = document.getElementById('area-select');
     this.floorStripEl = document.getElementById('floor-strip');
     this.followBtnEl = document.getElementById('follow-btn');
+    this.lockPlayerBtnEl = document.getElementById('lock-player-btn');
     this.qualityBtnEl = document.getElementById('quality-btn');
     this.connDotEl = document.getElementById('conn-dot');
     this.connLabelEl = document.getElementById('conn-label');
@@ -41,6 +42,7 @@ export class AreaLayerControls {
       this.onSelectArea(this.areaSelectEl.value);
     });
     this.followBtnEl.addEventListener('click', () => this.onToggleFollow());
+    this.lockPlayerBtnEl?.addEventListener('click', () => this.onToggleFollow());
     this.qualityBtnEl?.addEventListener('click', () => this.onToggleQuality?.());
     document.getElementById('pin-close-btn').addEventListener('click', () => this.onClosePin());
 
@@ -99,10 +101,17 @@ export class AreaLayerControls {
   }
 
   setFollowActive(active) {
+    this.followBtnEl.setAttribute('aria-pressed', active ? 'true' : 'false');
     if (active) {
-      this.followBtnEl.className = 'h-9 px-3 rounded-lg border text-xs sm:text-sm font-medium transition flex items-center gap-1.5 bg-cyan-500/15 border-cyan-500/50 text-cyan-300';
+      this.followBtnEl.className = 'h-9 px-2.5 sm:px-3 rounded-lg border text-xs sm:text-sm font-medium transition flex items-center gap-1.5 bg-cyan-500/15 border-cyan-500/50 text-cyan-300';
     } else {
-      this.followBtnEl.className = 'h-9 px-3 rounded-lg border text-xs sm:text-sm font-medium transition flex items-center gap-1.5 bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-neutral-200';
+      this.followBtnEl.className = 'h-9 px-2.5 sm:px-3 rounded-lg border text-xs sm:text-sm font-medium transition flex items-center gap-1.5 bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-neutral-200';
+    }
+    if (this.lockPlayerBtnEl) {
+      this.lockPlayerBtnEl.setAttribute('aria-pressed', active ? 'true' : 'false');
+      this.lockPlayerBtnEl.className = active
+        ? 'w-11 h-11 rounded-xl flex items-center justify-center border bg-cyan-500/20 border-cyan-400/70 text-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.25)] active:scale-95 transition'
+        : 'w-11 h-11 rounded-xl flex items-center justify-center border bg-neutral-950/90 border-neutral-800 hover:border-neutral-700 text-neutral-400 shadow-lg active:scale-95 transition';
     }
   }
 

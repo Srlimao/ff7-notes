@@ -47,8 +47,8 @@
       <div class="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center shrink-0">
         <span class="w-2.5 h-2.5 rounded-full bg-cyan-400 shadow-[0_0_10px_#22d3ee]"></span>
       </div>
-      <div class="min-w-0">
-        <h1 class="text-sm sm:text-base font-bold tracking-tight text-white truncate">Midgar Live Map</h1>
+      <div class="hidden md:block min-w-0">
+        <h1 class="text-base font-bold tracking-tight text-white truncate">Midgar Live Map</h1>
       </div>
       <span id="conn-badge" class="ml-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-xs font-medium bg-neutral-900 border border-neutral-800 text-neutral-400 shrink-0">
         <span id="conn-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
@@ -57,19 +57,19 @@
       <span id="room-badge" class="hidden px-2 py-0.5 rounded-lg text-xs font-mono tabular-nums bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 shrink-0"></span>
     </div>
 
-    <div class="flex items-center gap-2 shrink-0">
+    <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
       <select id="area-select" aria-label="Select Area"
-        class="h-9 max-w-[165px] sm:max-w-[260px] rounded-lg bg-neutral-900 border border-neutral-800 px-2.5 text-xs sm:text-sm text-neutral-100 focus:outline-none focus:border-cyan-500/60">
+        class="h-9 min-w-0 max-w-[130px] sm:max-w-[240px] rounded-lg bg-neutral-900 border border-neutral-800 px-2 text-xs sm:text-sm text-neutral-100 focus:outline-none focus:border-cyan-500/60">
       </select>
 
       <button id="follow-btn" type="button" title="Keep map centered on character (preserves your zoom)"
-        class="h-9 px-3 rounded-lg border text-xs sm:text-sm font-medium transition flex items-center gap-1.5 bg-cyan-500/15 border-cyan-500/40 text-cyan-300">
+        class="h-9 px-2.5 sm:px-3 rounded-lg border text-xs sm:text-sm font-medium transition flex items-center gap-1.5 bg-cyan-500/15 border-cyan-500/40 text-cyan-300">
         <span>Center</span>
       </button>
 
       <button id="qr-btn" type="button" title="Open on Tablet"
         class="h-9 px-2.5 sm:px-3 rounded-lg bg-neutral-900 border border-neutral-800 hover:border-neutral-700 text-xs sm:text-sm text-neutral-200 transition">
-        Tablet QR
+        <span class="hidden sm:inline">Tablet </span>QR
       </button>
 
       <button id="drawer-toggle-btn" type="button"
@@ -96,6 +96,14 @@
           class="w-11 h-11 rounded-xl bg-neutral-950/90 border border-neutral-800 hover:border-neutral-700 text-lg font-bold text-neutral-100 shadow-lg active:scale-95 transition">−</button>
         <button id="fit-btn" type="button" aria-label="Fit map"
           class="w-11 h-11 rounded-xl bg-neutral-950/90 border border-neutral-800 hover:border-neutral-700 text-xs font-medium text-neutral-200 shadow-lg active:scale-95 transition">Fit</button>
+        <button id="lock-player-btn" type="button" aria-label="Lock camera on player" aria-pressed="true" title="Lock camera on player (keeps your zoom)"
+          class="w-11 h-11 rounded-xl flex items-center justify-center border bg-cyan-500/20 border-cyan-400/70 text-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.25)] active:scale-95 transition">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="7"/>
+            <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>
+            <path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
+          </svg>
+        </button>
         <button id="quality-btn" type="button" aria-label="Toggle map quality" title="Switch between HD and Eco map quality"
           class="w-11 h-11 rounded-xl bg-neutral-950/90 border border-neutral-800 hover:border-neutral-700 text-xs font-medium text-neutral-300 shadow-lg active:scale-95 transition">HD</button>
       </div>
