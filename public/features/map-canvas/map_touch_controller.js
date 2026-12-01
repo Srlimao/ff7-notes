@@ -1,10 +1,11 @@
 export class MapTouchController {
-  constructor(canvas, camera, { onCameraChange, onUserPan, onTap }) {
+  constructor(canvas, camera, { onCameraChange, onUserPan, onTap, isCenterLocked }) {
     this.canvas = canvas;
     this.camera = camera;
     this.onCameraChange = onCameraChange;
     this.onUserPan = onUserPan;
     this.onTap = onTap;
+    this.isCenterLocked = isCenterLocked || (() => false);
 
     this.pointers = new Map();
     this.movedDistance = 0;
@@ -39,10 +40,12 @@ export class MapTouchController {
       const dx = pts[0].x - this.lastMid.x;
       const dy = pts[0].y - this.lastMid.y;
       if (Math.abs(dx) > 0 || Math.abs(dy) > 0) {
-        this.camera.x -= dx / this.camera.zoom;
-        this.camera.y -= dy / this.camera.zoom;
-        if (this.movedDistance > 10 && this.onUserPan) this.onUserPan();
-        this.onCameraChange();
+        if (this.movedDistance > 12 && this.onUserPan) this.onUserPan();
+        if (!this.isCenterLocked()) {
+          this.camera.x -= dx / this.camera.zoom;
+          this.camera.y -= dy / this.camera.zoom;
+          this.onCameraChange();
+        }
       }
       this.lastMid = { ...pts[0] };
     } else if (pts.length >= 2) {
@@ -50,11 +53,10 @@ export class MapTouchController {
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
 
       if (this.lastMid && this.lastPinchDist && this.lastPinchDist > 10) {
-        const dx = mid.x - this.lastMid.x;
-        const dy = mid.y - this.lastMid.y;
-        this.camera.x -= dx / this.camera.zoom;
-        this.camera.y -= dy / this.camera.zoom;
-
+        if (!this.isCenterLocked()) {
+          this.camera.x -= (mid.x - this.lastMid.x) / this.camera.zoom;
+          this.camera.y -= (mid.y - this.lastMid.y) / this.camera.zoom;
+        }
         const scale = dist / this.lastPinchDist;
         this.zoomAt(mid.x, mid.y, this.camera.zoom * scale);
       }
@@ -81,12 +83,17 @@ export class MapTouchController {
   }
 
   zoomBy(factor) {
-    const rect = this.canvas.getBoundingClientRect();
-    this.zoomAt(rect.left + rect.width * 0.5, rect.top + rect.height * 0.5, this.camera.zoom * factor);
+    this.camera.zoom = Math.max(0.12, Math.min(4.5, this.camera.zoom * factor));
+    this.onCameraChange();
   }
 
   zoomAt(clientX, clientY, nextZoom) {
     const clamped = Math.max(0.12, Math.min(4.5, nextZoom));
+    if (this.isCenterLocked()) {
+      this.camera.zoom = clamped;
+      this.onCameraChange();
+      return;
+    }
     const rect = this.canvas.getBoundingClientRect();
     const sx = clientX - rect.left - rect.width * 0.5;
     const sy = clientY - rect.top - rect.height * 0.5;

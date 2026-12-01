@@ -1,15 +1,17 @@
 import { KIND_STYLES } from '../map-canvas/map_canvas_renderer.js';
 
 export class AreaLayerControls {
-  constructor({ onSelectArea, onSelectLayer, onToggleFollow, onClosePin }) {
+  constructor({ onSelectArea, onSelectLayer, onToggleFollow, onClosePin, onToggleQuality }) {
     this.onSelectArea = onSelectArea;
     this.onSelectLayer = onSelectLayer;
     this.onToggleFollow = onToggleFollow;
     this.onClosePin = onClosePin;
+    this.onToggleQuality = onToggleQuality;
 
     this.areaSelectEl = document.getElementById('area-select');
     this.floorStripEl = document.getElementById('floor-strip');
     this.followBtnEl = document.getElementById('follow-btn');
+    this.qualityBtnEl = document.getElementById('quality-btn');
     this.connDotEl = document.getElementById('conn-dot');
     this.connLabelEl = document.getElementById('conn-label');
     this.hudChapterEl = document.getElementById('hud-chapter');
@@ -29,6 +31,8 @@ export class AreaLayerControls {
     this.roomInputEl = document.getElementById('room-input');
     this.roomFormEl = document.getElementById('room-switch-form');
 
+    this.lastFloorSig = '';
+    this.lastHudSig = '';
     this.bindEvents();
   }
 
@@ -37,6 +41,7 @@ export class AreaLayerControls {
       this.onSelectArea(this.areaSelectEl.value);
     });
     this.followBtnEl.addEventListener('click', () => this.onToggleFollow());
+    this.qualityBtnEl?.addEventListener('click', () => this.onToggleQuality?.());
     document.getElementById('pin-close-btn').addEventListener('click', () => this.onClosePin());
 
     document.getElementById('qr-btn').addEventListener('click', () => {
@@ -68,6 +73,9 @@ export class AreaLayerControls {
   }
 
   renderFloors(areaInfo, activeLayer, playerLayer) {
+    const sig = `${areaInfo?.id || ''}|${activeLayer}|${playerLayer ?? ''}`;
+    if (sig === this.lastFloorSig) return;
+    this.lastFloorSig = sig;
     this.floorStripEl.innerHTML = '';
     if (!areaInfo || !areaInfo.layers) return;
 
@@ -98,7 +106,22 @@ export class AreaLayerControls {
     }
   }
 
+  setQualityLow(lowQuality) {
+    if (!this.qualityBtnEl) return;
+    this.qualityBtnEl.textContent = lowQuality ? 'Eco' : 'HD';
+    this.qualityBtnEl.className = lowQuality
+      ? 'w-11 h-11 rounded-xl bg-amber-500/20 border border-amber-500/50 text-xs font-medium text-amber-300 shadow-lg active:scale-95 transition'
+      : 'w-11 h-11 rounded-xl bg-neutral-950/90 border border-neutral-800 hover:border-neutral-700 text-xs font-medium text-neutral-300 shadow-lg active:scale-95 transition';
+  }
+
   updateHud(state, wsConnected) {
+    const x = Math.round(state.x || 0);
+    const y = Math.round(state.y || 0);
+    const z = Math.round(state.z || 0);
+    const sig = `${wsConnected}|${state.connected}|${state.source}|${state.chapter || 1}|${state.hard || 0}|${x}|${y}|${z}`;
+    if (sig === this.lastHudSig) return;
+    this.lastHudSig = sig;
+
     if (!wsConnected) {
       this.connDotEl.className = 'w-1.5 h-1.5 rounded-full bg-red-500';
       this.connLabelEl.textContent = 'Offline';
@@ -115,9 +138,6 @@ export class AreaLayerControls {
 
     const modeTag = state.hard ? ' · Hard' : '';
     this.hudChapterEl.textContent = `Ch. ${state.chapter || 1}${modeTag}`;
-    const x = Math.round(state.x || 0);
-    const y = Math.round(state.y || 0);
-    const z = Math.round(state.z || 0);
     this.hudCoordsEl.textContent = `X ${x} · Y ${y} · Z ${z}`;
   }
 

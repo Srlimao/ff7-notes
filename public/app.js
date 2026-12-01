@@ -2,6 +2,7 @@ import { TelemetryClient } from './features/telemetry/telemetry_client.js';
 import { getLayerBounds, pickBestLayerForPosition, worldToLayerPoint } from './features/map-canvas/map_coordinate_math.js';
 import { MapCanvasRenderer } from './features/map-canvas/map_canvas_renderer.js';
 import { MapTouchController } from './features/map-canvas/map_touch_controller.js';
+import { PlayerMotionSmoother } from './features/map-canvas/player_motion_smoother.js';
 import { CollectiblesPanel } from './features/collectibles/collectibles_panel.js';
 import { AreaLayerControls } from './features/navigation/area_layer_controls.js';
 
@@ -10,10 +11,11 @@ const state = {
   collectibles: {},
   viewAreaId: '010-MAKO1',
   viewLayer: 0,
-  followPlayer: true,
+  centerLocked: true,
   autoFloor: true,
   selectedPin: null,
   wsConnected: false,
+  lowQuality: localStorage.getItem('ff7r_low_quality') === '1',
   telemetry: {
     connected: false,
     source: 'waiting',
@@ -33,28 +35,39 @@ const state = {
 const camera = { x: 1024, y: 1024, zoom: 0.6 };
 const canvas = document.getElementById('map-canvas');
 const renderer = new MapCanvasRenderer(canvas);
+renderer.setLowQuality(state.lowQuality);
+const smoother = new PlayerMotionSmoother();
+
 let needsRender = true;
 const requestRender = () => { needsRender = true; };
 renderer.onImageLoad = requestRender;
 
 const controls = new AreaLayerControls({
   onSelectArea: (areaId) => {
-    state.followPlayer = false;
+    state.centerLocked = false;
     state.autoFloor = true;
     controls.setFollowActive(false);
     setViewArea(areaId, true);
   },
   onSelectLayer: (layerNum) => {
-    state.followPlayer = false;
+    state.centerLocked = false;
     state.autoFloor = false;
     controls.setFollowActive(false);
     setViewLayer(layerNum, true);
   },
   onToggleFollow: () => {
-    state.followPlayer = !state.followPlayer;
-    if (state.followPlayer) state.autoFloor = true;
-    controls.setFollowActive(state.followPlayer);
-    if (state.followPlayer) snapToPlayer();
+    state.centerLocked = !state.centerLocked;
+    if (state.centerLocked) state.autoFloor = true;
+    controls.setFollowActive(state.centerLocked);
+    if (state.centerLocked) centerCameraOnPlayer(false);
+    requestRender();
+  },
+  onToggleQuality: () => {
+    state.lowQuality = !state.lowQuality;
+    localStorage.setItem('ff7r_low_quality', state.lowQuality ? '1' : '0');
+    renderer.setLowQuality(state.lowQuality);
+    controls.setQualityLow(state.lowQuality);
+    requestRender();
   },
   onClosePin: () => {
     state.selectedPin = null;
@@ -63,10 +76,11 @@ const controls = new AreaLayerControls({
     requestRender();
   },
 });
+controls.setQualityLow(state.lowQuality);
 
 const panel = new CollectiblesPanel({
   onSelectItem: (item) => {
-    state.followPlayer = false;
+    state.centerLocked = false;
     state.autoFloor = false;
     controls.setFollowActive(false);
     if (item.layer !== state.viewLayer) {
@@ -89,9 +103,10 @@ const panel = new CollectiblesPanel({
 
 const touch = new MapTouchController(canvas, camera, {
   onCameraChange: requestRender,
+  isCenterLocked: () => state.centerLocked,
   onUserPan: () => {
-    if (state.followPlayer) {
-      state.followPlayer = false;
+    if (state.centerLocked) {
+      state.centerLocked = false;
       controls.setFollowActive(false);
     }
   },
@@ -119,20 +134,19 @@ function fitCurrentLayer() {
   const lay = getCurrentLayer();
   if (!areaInfo || !lay) return;
   const b = getLayerBounds(lay, areaInfo.axisConfig);
-  const rect = canvas.getBoundingClientRect();
+  const { width, height } = renderer.getViewportSize();
   const bw = Math.max(256, b.maxX - b.minX);
   const bh = Math.max(256, b.maxY - b.minY);
   camera.x = (b.minX + b.maxX) * 0.5;
   camera.y = (b.minY + b.maxY) * 0.5;
-  camera.zoom = Math.max(0.15, Math.min(2.5, Math.min(rect.width / bw, rect.height / bh) * 0.92));
+  camera.zoom = Math.max(0.15, Math.min(2.5, Math.min(width / bw, height / bh) * 0.92));
   requestRender();
 }
 
 function setViewArea(areaId, shouldFit) {
   if (!state.areas[areaId]) return;
   state.viewAreaId = areaId;
-  const firstLayer = state.areas[areaId].layers[0]?.layer ?? 0;
-  state.viewLayer = firstLayer;
+  state.viewLayer = state.areas[areaId].layers[0]?.layer ?? 0;
   state.selectedPin = null;
   controls.updatePinCard(null, state.collectedSet);
   controls.populateAreas(state.areas, areaId);
@@ -149,34 +163,27 @@ function setViewLayer(layerNum, shouldFit) {
   requestRender();
 }
 
-function snapToPlayer() {
+function syncTelemetryArea(areaId) {
+  if (!areaId || !state.areas[areaId] || areaId === state.viewAreaId) return;
+  state.viewAreaId = areaId;
+  controls.populateAreas(state.areas, areaId);
+  renderLists();
+}
+
+function centerCameraOnPlayer(keepCurrentFloorCheck = true) {
   const t = state.telemetry;
   if (!t.area || !state.areas[t.area]) return;
-  if (t.area !== state.viewAreaId) {
-    state.viewAreaId = t.area;
-    controls.populateAreas(state.areas, state.viewAreaId);
-    renderLists();
-  }
+  syncTelemetryArea(t.area);
   const areaInfo = state.areas[state.viewAreaId];
-  const playerLayer = t.hasPos
-    ? pickBestLayerForPosition(t.x, t.y, t.z, areaInfo)
-    : (areaInfo.layers[0]?.layer ?? 0);
+  const playerLayer = t.hasPos ? pickBestLayerForPosition(t.x, t.y, t.z, areaInfo) : (areaInfo.layers[0]?.layer ?? 0);
   t.layer = playerLayer;
+  if (!keepCurrentFloorCheck || playerLayer !== state.viewLayer) state.viewLayer = playerLayer;
+  controls.renderFloors(areaInfo, state.viewLayer, playerLayer);
 
-  if (playerLayer !== state.viewLayer) {
-    state.viewLayer = playerLayer;
-    controls.renderFloors(areaInfo, state.viewLayer, playerLayer);
-    fitCurrentLayer();
-  } else {
-    controls.renderFloors(areaInfo, state.viewLayer, playerLayer);
-  }
   if (t.hasPos) {
-    const lay = getCurrentLayer();
-    const pt = worldToLayerPoint(t.x, t.y, lay, areaInfo.axisConfig);
-    if (pt) {
-      camera.x += (pt.x - camera.x) * 0.35;
-      camera.y += (pt.y - camera.y) * 0.35;
-    }
+    const disp = smoother.getDisplayPlayer();
+    const pt = worldToLayerPoint(disp.x, disp.y, getCurrentLayer(), areaInfo.axisConfig);
+    if (pt) { camera.x = pt.x; camera.y = pt.y; }
   }
   requestRender();
 }
@@ -189,14 +196,16 @@ function applyTelemetryState(next) {
 
   state.telemetry = next;
   state.collectedSet = new Set(next.collectedIds || []);
+  smoother.setTarget(next);
   controls.updateHud(next, state.wsConnected);
 
-  if (state.followPlayer && next.area && state.areas[next.area]) {
-    snapToPlayer();
+  if (state.centerLocked && next.area && state.areas[next.area]) {
+    syncTelemetryArea(next.area);
+    if (next.layer !== state.viewLayer) state.viewLayer = next.layer;
+    controls.renderFloors(state.areas[state.viewAreaId], state.viewLayer, next.layer);
   } else {
     if (state.autoFloor && next.hasPos && next.area === state.viewAreaId && next.layer !== prevPlayerLayer) {
       state.viewLayer = next.layer;
-      fitCurrentLayer();
     }
     controls.renderFloors(state.areas[state.viewAreaId], state.viewLayer, next.area === state.viewAreaId ? next.layer : null);
   }
@@ -213,20 +222,40 @@ function renderLists() {
   panel.render(items, state.collectedSet, state.selectedPin?.id || null, renderLists);
 }
 
-function renderLoop() {
+let lastFrameMs = performance.now();
+function renderLoop(now) {
+  const dt = Math.max(0.001, (now - lastFrameMs) * 0.001);
+  lastFrameMs = now;
+
+  const isAnimating = smoother.step(dt);
+  if (isAnimating) {
+    needsRender = true;
+  }
+
   if (needsRender) {
     needsRender = false;
     const areaInfo = state.areas[state.viewAreaId];
+    const lay = getCurrentLayer();
+    const displayPlayer = smoother.getDisplayPlayer();
+
+    if (state.centerLocked && displayPlayer.hasPos && displayPlayer.area === state.viewAreaId && lay) {
+      const pt = worldToLayerPoint(displayPlayer.x, displayPlayer.y, lay, areaInfo?.axisConfig);
+      if (pt) {
+        camera.x = pt.x;
+        camera.y = pt.y;
+      }
+    }
+
     const items = state.collectibles[state.viewAreaId] || [];
     const filtered = panel.getFilteredItems(items, state.collectedSet);
     renderer.render({
       areaInfo,
-      layer: getCurrentLayer(),
+      layer: lay,
       camera,
       pins: filtered,
       collectedSet: state.collectedSet,
       selectedId: state.selectedPin?.id || null,
-      player: state.telemetry,
+      player: displayPlayer,
     });
   }
   requestAnimationFrame(renderLoop);
@@ -248,10 +277,14 @@ async function init() {
 
   const initialArea = (status?.area && areas[status.area]) ? status.area : Object.keys(areas)[0];
   setViewArea(initialArea, true);
-  if (status) applyTelemetryState(status);
+  if (status) {
+    applyTelemetryState(status);
+    if (status.hasPos && state.centerLocked) {
+      centerCameraOnPlayer(false);
+    }
+  }
 
   client.connect();
-  window.addEventListener('resize', requestRender);
   requestAnimationFrame(renderLoop);
 }
 

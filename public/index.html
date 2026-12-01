@@ -62,9 +62,9 @@
         class="h-9 max-w-[165px] sm:max-w-[260px] rounded-lg bg-neutral-900 border border-neutral-800 px-2.5 text-xs sm:text-sm text-neutral-100 focus:outline-none focus:border-cyan-500/60">
       </select>
 
-      <button id="follow-btn" type="button"
+      <button id="follow-btn" type="button" title="Keep map centered on character (preserves your zoom)"
         class="h-9 px-3 rounded-lg border text-xs sm:text-sm font-medium transition flex items-center gap-1.5 bg-cyan-500/15 border-cyan-500/40 text-cyan-300">
-        <span>Follow</span>
+        <span>Center</span>
       </button>
 
       <button id="qr-btn" type="button" title="Open on Tablet"
@@ -96,6 +96,8 @@
           class="w-11 h-11 rounded-xl bg-neutral-950/90 border border-neutral-800 hover:border-neutral-700 text-lg font-bold text-neutral-100 shadow-lg active:scale-95 transition">−</button>
         <button id="fit-btn" type="button" aria-label="Fit map"
           class="w-11 h-11 rounded-xl bg-neutral-950/90 border border-neutral-800 hover:border-neutral-700 text-xs font-medium text-neutral-200 shadow-lg active:scale-95 transition">Fit</button>
+        <button id="quality-btn" type="button" aria-label="Toggle map quality" title="Switch between HD and Eco map quality"
+          class="w-11 h-11 rounded-xl bg-neutral-950/90 border border-neutral-800 hover:border-neutral-700 text-xs font-medium text-neutral-300 shadow-lg active:scale-95 transition">HD</button>
       </div>
 
       <!-- Bottom Telemetry Pill -->
